@@ -412,7 +412,7 @@ function textoLista(tipo) {
   const pos = S.leitura?.posicao ? S.leitura.posicao.slice(0, 16) : (S.leitura ? dt(S.leitura.lido_em) : "");
   if (tipo === "rup") {
     const f = fora(); const l = rupturas().filter((p) => !f.has(p.ean));
-    return `*Produtos Genom em falta na F&F*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome}\n   EAN ${p.ean}`).join("\n")}`;
+    return `*Produtos Genom em falta na F&F*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome}\n   EAN ${p.ean}`).join("\n\n")}`;
   }
   const l = baixos();
   return `*Produtos Genom com estoque baixo na F&F*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome} — ${p.estoque} un.\n   EAN ${p.ean}`).join("\n")}`;
