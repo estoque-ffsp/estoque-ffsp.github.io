@@ -61,12 +61,18 @@
     var r = await fetch('/Ecommerce/SaldoEstoque/GetListaSaldoEstoque', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdistribuidor: [DIST] }), credentials: 'include' });
     var t = await r.text();
     var d = document.createElement('div'); d.innerHTML = t;
-    var itens = [];
+    var itens = [], colNome = -1;
+    // coluna do nome pelo cabeçalho (Descrição/Produto); se não achar, usa a 1ª coluna com letras
+    d.querySelectorAll('th').forEach(function (th, i) { if (colNome < 0 && /descri|produto|nome/i.test(th.textContent)) colNome = th.cellIndex; });
     d.querySelectorAll('tr').forEach(function (tr) {
-      var c = Array.prototype.map.call(tr.cells, function (x) { return x.textContent.trim(); });
-      if (c.length >= 4 && /^\d{12,14}$/.test(c[0])) itens.push({ e: c[0], q: parseInt(c[3].replace(/\./g, ''), 10) || 0 });
+      var c = Array.prototype.map.call(tr.cells, function (x) { return x.textContent.replace(/\s+/g, ' ').trim(); });
+      if (c.length >= 4 && /^\d{12,14}$/.test(c[0])) {
+        var n = colNome > 0 && colNome !== 3 ? c[colNome] : '';
+        if (!/[A-Za-zÀ-ú]/.test(n)) n = c.find(function (x, i) { return i > 0 && i !== 3 && /[A-Za-zÀ-ú]{3}/.test(x); }) || '';
+        itens.push({ e: c[0], n: n.slice(0, 120), q: parseInt(c[3].replace(/\./g, ''), 10) || 0 });
+      }
     });
-    var pos = (t.match(/\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}/) || [''])[0];
+    var pos = (t.match(/\d{2}\/\d{2}\/\d{4},?\s+\d{2}:\d{2}(:\d{2})?/) || [''])[0].replace(',', '');
     if (itens.length < 50) throw new Error('sessao');
     return { itens: itens, pos: pos };
   }
@@ -86,7 +92,7 @@
     try {
       var l = await lerEstoque();
       var res = await enviar({ token: TOKEN, itens: l.itens, posicao: l.pos, erro: null });
-      estado.ultima = hhmm(new Date()) + ' (posição ' + (l.pos ? l.pos.slice(11, 16) : '—') + ')' + (res && (res.entrou || res.zerou) ? ' · ' + (res.entrou || 0) + ' entrou, ' + (res.zerou || 0) + ' zerou' : ' · sem mudanças');
+      estado.ultima = hhmm(new Date()) + ' (posição ' + (l.pos ? l.pos.slice(11, 16) : '—') + ')' + (res && (res.entrou || res.zerou) ? ' · ' + (res.entrou || 0) + ' entrou, ' + (res.zerou || 0) + ' zerou' : ' · sem mudanças') + (res && res.novos ? ' · ' + res.novos + ' produto(s) novo(s)' : '');
       ls.set('ff_ultima', estado.ultima);
       estado.erro = ''; estado.alertado = false;
     } catch (e) {
