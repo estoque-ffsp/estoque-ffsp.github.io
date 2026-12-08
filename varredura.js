@@ -175,7 +175,8 @@
     return r.json();
   }
   async function varrer(motivo) {
-    if (estado.rodando || !DETECTADO) return;
+    // sem conseguir identificar o login depois de 3 tentativas, segue gravando SP (como sempre foi) enquanto tenta de novo
+    if (estado.rodando || (!DETECTADO && tentativas < 3)) return;
     estado.rodando = true; render();
     var partes = [], pos = '';
     try {
@@ -204,11 +205,12 @@
       var t = new Date(agora); t.setHours(SLOTS[j][0], SLOTS[j][1], 0, 0);
       var fim = new Date(t); fim.setMinutes(fim.getMinutes() + 25);
       var chave = dia(agora) + '@' + SLOTS[j][0] + ':' + SLOTS[j][1];
-      if (DETECTADO && agora >= t && agora < fim && ls.get('ff_slot') !== chave) {
+      if ((DETECTADO || tentativas >= 3) && agora >= t && agora < fim && ls.get('ff_slot') !== chave) {
         ls.set('ff_slot', chave);
         varrer('agenda'); break;
       }
     }
+    if (!DETECTADO && Date.now() - ultimaDeteccao > 5 * 60000) detectar();
     // preços: uma vez por dia, entre 00:01 e 05:59 (madrugada, para não trocar o cliente selecionado com alguém usando o Sales)
     var hojeP = dia(agora);
     if (agora.getHours() < 6 && (agora.getHours() > 0 || agora.getMinutes() >= 1) && ls.get('ff_precos_dia') !== hojeP && !estado.rodando) {
@@ -222,15 +224,30 @@
     render();
   }
   window.__ffVarredura = { mostrar: function () { estado.mini = false; render(); }, precosAgora: varrerPrecos };
-  clientesPorUF().then(function (por) {
-    var s = null; Object.keys(por).forEach(function (u) { if (!s && por[u][0]) s = por[u][0].SETOR; });
-    if (s && s !== SETOR_ESTOQUE) {
-      var ufs = Object.keys(por).filter(function (u) { return u !== 'SP'; }).sort();
-      if (ufs.length) { REGIONAL = true; ESTOQUE_UFS = ufs; } else ESTOQUE_UFS = [];
-    }
-    DETECTADO = true; render();
-    if (ESTOQUE_UFS.length && !ls.get('ff_ultima_' + ESTOQUE_UFS.join(''))) { ls.set('ff_ultima_' + ESTOQUE_UFS.join(''), '1'); varrer('primeira'); }
-  }).catch(function () { DETECTADO = true; });
+  // Descobre qual login está aberto: 612010 grava SP; os demais (BA/SE) gravam as F&F dos estados dos seus clientes.
+  // Se não conseguir descobrir, não varre e tenta de novo em 5 minutos (nunca assume SP por engano).
+  var detectando = false, ultimaDeteccao = 0, tentativas = 0;
+  function detectar() {
+    if (DETECTADO || detectando) return;
+    detectando = true; ultimaDeteccao = Date.now(); tentativas++;
+    var setorPagina = ((document.body ? document.body.innerText : '').match(/Bem-vindo,[\s\S]{0,80}?\((\d{6})\)/) || [])[1];
+    if (setorPagina === SETOR_ESTOQUE) { ESTOQUE_UFS = ['SP']; DETECTADO = true; detectando = false; render(); return; }
+    clientesPorUF().then(function (por) {
+      var s = setorPagina || null; Object.keys(por).forEach(function (u) { if (!s && por[u][0]) s = por[u][0].SETOR; });
+      if (!s) return;                                                     // lista veio vazia: tenta depois
+      if (s === SETOR_ESTOQUE) ESTOQUE_UFS = ['SP'];
+      else {
+        var ufs = Object.keys(por).filter(function (u) { return u !== 'SP'; }).sort();
+        if (!ufs.length) return;
+        REGIONAL = true; ESTOQUE_UFS = ufs;
+      }
+      DETECTADO = true; render();
+      var k = 'ff_primeira_' + ESTOQUE_UFS.join('');
+      if (REGIONAL && !ls.get(k)) { ls.set(k, '1'); varrer('primeira'); }
+    }).catch(function () {}).then(function () { detectando = false; });
+  }
+  window.__ffVarredura.estado = function () { return { detectado: DETECTADO, regional: REGIONAL, ufs: ESTOQUE_UFS }; };
+  detectar();
   render();
   ultimoKeep = Date.now();
   tique();
