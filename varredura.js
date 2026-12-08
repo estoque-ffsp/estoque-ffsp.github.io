@@ -232,9 +232,13 @@
     detectando = true; ultimaDeteccao = Date.now(); tentativas++;
     var setorPagina = ((document.body ? document.body.innerText : '').match(/Bem-vindo,[\s\S]{0,80}?\((\d{6})\)/) || [])[1];
     if (setorPagina === SETOR_ESTOQUE) { ESTOQUE_UFS = ['SP']; DETECTADO = true; detectando = false; render(); return; }
+    if (setorPagina) {                       // outro setor (BA/SE): já começa com as duas F&F e confirma pelos clientes depois
+      REGIONAL = true; ESTOQUE_UFS = ['BA', 'SE']; DETECTADO = true; render();
+      var k0 = 'ff_primeira_BASE'; if (!ls.get(k0)) { ls.set(k0, '1'); varrer('primeira'); }
+    }
     clientesPorUF().then(function (por) {
       var s = setorPagina || null; Object.keys(por).forEach(function (u) { if (!s && por[u][0]) s = por[u][0].SETOR; });
-      if (!s) return;                                                     // lista veio vazia: tenta depois
+      if (!s) return;                                                     // lista veio vazia: tenta depois (ou segue com BA/SE)
       if (s === SETOR_ESTOQUE) ESTOQUE_UFS = ['SP'];
       else {
         var ufs = Object.keys(por).filter(function (u) { return u !== 'SP'; }).sort();
