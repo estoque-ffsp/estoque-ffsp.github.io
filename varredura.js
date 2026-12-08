@@ -19,7 +19,9 @@
 
   var ls = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
   var hhmm = function (d) { return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
-  var estado = { ultima: ls.get('ff_ultima') || '', erro: '', rodando: false, alertado: false, mini: AUTO };
+  var estado = { ultima: ls.get('ff_ultima') || '', precos: ls.get('ff_precos_info') || '', erro: '', rodando: false, alertado: false, mini: AUTO };
+  var SETOR_ESTOQUE = '612010';   // só este login grava o estoque; outros logins (BA/SE) leem apenas preços
+  var SOMENTE_PRECOS = false;
 
   // ---- selo na página ----
   var box = document.createElement('div');
@@ -49,7 +51,7 @@
     var cor = estado.erro ? '#FF8A7E' : '#5BD69A';
     box.innerHTML = '<div style="display:flex;align-items:center;gap:8px;font-weight:700"><span style="width:9px;height:9px;border-radius:50%;background:' + cor + '"></span>Varredura F&amp;F ' + (estado.erro ? 'com problema' : 'ativa') + '</div>' +
       (estado.erro ? '<div style="color:#FFCFC9;margin-top:4px">' + estado.erro + '</div>' : '') +
-      '<div style="opacity:.8;margin-top:4px">Última: ' + (estado.ultima || '—') + '<br>Próxima: ' + (p ? p.toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '—') + '</div>' +
+      '<div style="opacity:.8;margin-top:4px">' + (SOMENTE_PRECOS ? 'Este login lê só os preços.' : 'Última: ' + (estado.ultima || '—')) + '<br>Preços (00:01): ' + (estado.precos || '—') + '<br>Próxima: ' + (p ? p.toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '—') + '</div>' +
       '<div style="margin-top:6px;display:flex;gap:6px"><button id="ffv-agora" style="all:unset;cursor:pointer;background:#2446C4;padding:4px 10px;border-radius:6px;font-weight:600">' + (estado.rodando ? 'Lendo…' : 'Varrer agora') + '</button><button id="ffv-min" style="all:unset;cursor:pointer;opacity:.7;padding:4px 6px">minimizar</button></div>' +
       '<div style="opacity:.6;font-size:11px;margin-top:6px">' + (AUTO ? 'Liga sozinha em qualquer aba do Sales. Deixe uma aberta.' : 'Deixe esta aba aberta e não navegue nela.') + '</div>';
     document.getElementById('ffv-agora').onclick = function () { varrer('manual'); };
@@ -76,6 +78,85 @@
     if (itens.length < 50) throw new Error('sessao');
     return { itens: itens, pos: pos };
   }
+  // ---- preços (PF) por F&F: 1x por dia, a partir de 00:01 ----
+  // Para cada estado (SP, BA, SE) em que o login tem cliente, seleciona um cliente daquele estado
+  // e lê a tela de pedido, que traz o PF de todos os produtos na F&F dele. Não coloca item no carrinho.
+  var RPC_PRECOS = 'https://hrqsohrhebynjsnmxjkb.supabase.co/rest/v1/rpc/ingest_precos';
+  var UFS = ['SP', 'BA', 'SE'];
+  var DIST_UF = { SP: '10854165000850', BA: '10854165000265', SE: '10854165000699' };
+  function jpost(u, obj) {
+    return fetch(u, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify(obj) });
+  }
+  function post(u, dados) {
+    return fetch(u, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' }, body: new URLSearchParams(dados || {}) });
+  }
+  async function clientesPorUF() {
+    var t = await (await post('/Ecommerce/Farmacia/GetFarmacia', { cnpj: '', descricao: '', setor: '' })).text();
+    var d = new DOMParser().parseFromString(t, 'text/html'), por = {};
+    d.querySelectorAll('tr').forEach(function (tr) {
+      var a = tr.querySelector('a.cnpj'), uf = tr.querySelector('.uf');
+      if (!a || !uf) return;
+      uf = uf.textContent.trim();
+      if (UFS.indexOf(uf) < 0) return;
+      (por[uf] = por[uf] || []).push({
+        CNPJ: a.textContent.trim(), RAZAOSOCIAL: (tr.querySelector('.razaoSocial') || {}).textContent || '', UF: uf,
+        CIDADE: (tr.querySelector('.cidade') || {}).textContent || '', BRICK: a.getAttribute('data-brick') || '0',
+        ESTAB_ID: a.getAttribute('data-id') || '', SETOR: a.getAttribute('data-setor') || '',
+        FLG_PEDIDO_SELL_IN: a.getAttribute('data-flgpedidosellin') || 'N', LOTR_CODIGO: a.getAttribute('data-lotrcodigo') || '', CNPJ_SEL: a.textContent.trim()
+      });
+    });
+    return por;
+  }
+  async function precosDoCliente(cli, uf) {
+    var c = await (await post('/Ecommerce/Farmacia/ContaItemCarrinho', cli)).json().catch(function () { return {}; });
+    if (c && c.QTD && c.QTD !== '0') throw new Error('carrinho');          // há pedido em rascunho: não mexe
+    var s = await (await post('/Ecommerce/Farmacia/SetFarmacia', cli)).json().catch(function () { return {}; });
+    if (!s || !s.OK) throw new Error('cliente');
+    // escolhe a F&F do estado e a condição GERAL, como a tela "Selecione os Distribuidores" faz
+    var cnpj = DIST_UF[uf];
+    var conds = await (await jpost('/Ecommerce/DistribuidoresInicio/CarregaCondicao', { id: cnpj })).json().catch(function () { return []; });
+    if (!conds || !conds.length) throw new Error('condicao');
+    var cond = conds.filter(function (x) { return /GERAL/i.test(x.descricao) && !/VALIDADE|CAMPANHA/i.test(x.descricao); })[0] || conds[0];
+    await jpost('/Ecommerce/DistribuidoresInicio/DistribuidorUnico', { id: cnpj });
+    await jpost('/Ecommerce/DistribuidoresInicio/AtualizaDistribuidor', { ListDistrib: [{ ORDEM: 0, RAZAOSOCIAL: 'F & F - ' + uf, CNPJ_OL: cnpj, CONDCOMID: String(cond.codigo), CONDCOMID_PROGRESSIVA: null, PRAZOID: 0, DESCONTO: 0, FLG_ENVIA_PRECO_PROD_LIBERADO: '0', UF_FATURAMENTO: uf }] });
+    var f = new URLSearchParams();
+    [['[0].ORDEM', '0'], ['[0].CNPJ_OL', cnpj], ['FLG_DISTRIB_UNICO', 'FALSE'], ['[0].RAZAOSOCIAL', 'F & F - ' + uf], ['[0].FLG_ENVIA_PRECO_PROD_LIBERADO', '0'], ['[0].UF_FATURAMENTO', uf], ['[0].CONDCOMID_PROGRESSIVA', ''], ['[0].CONDCOMID', String(cond.codigo)]].forEach(function (kv) { f.append(kv[0], kv[1]); });
+    var t = await (await fetch('/Ecommerce/ItensProdutoPedido/GetProdutoDistribuidor', { method: 'POST', credentials: 'include', body: f })).text();
+    var d = new DOMParser().parseFromString(t, 'text/html'), itens = [];
+    d.querySelectorAll('tr').forEach(function (tr) {
+      var c = Array.prototype.map.call(tr.cells, function (x) { return x.textContent.replace(/\s+/g, ' ').trim(); });
+      if (c.length < 2) return;
+      var e = (c[0].match(/\b(\d{13})\b/) || [])[1];
+      var dist = (c[1].match(/F\s*&\s*F\s*-\s*([A-Z]{2})/) || [])[1];
+      var p = (c[1].match(/UF\s+([\d.]*\d,\d{2})/) || [])[1];
+      if (e && p && dist === uf) itens.push({ e: e, p: p.replace(/\./g, '').replace(',', '.') });
+    });
+    return itens;
+  }
+  async function lerPrecos() {
+    var por = await clientesPorUF(), res = [];
+    for (var i = 0; i < UFS.length; i++) {
+      var uf = UFS[i], lista = por[uf] || [], feito = false;
+      for (var j = 0; j < Math.min(3, lista.length) && !feito; j++) {      // tenta até 3 clientes do estado
+        try {
+          var itens = await precosDoCliente(lista[j], uf);
+          if (itens.length < 50) continue;
+          var r = await fetch(RPC_PRECOS, { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: TOKEN, uf: uf, itens: itens }) });
+          if (!r.ok) throw new Error('banco ' + r.status);
+          var x = await r.json(); res.push(uf + ' ' + (x.mudaram ? x.mudaram + ' mudou' : 'ok')); feito = true;
+        } catch (e) { if (String(e.message) === 'carrinho') { res.push(uf + ' pulado (pedido em rascunho)'); feito = true; } }
+      }
+    }
+    return res.join(' · ');
+  }
+  async function varrerPrecos() {
+    if (estado.rodando) return;
+    estado.rodando = true; render();
+    try { var r = await lerPrecos(); estado.precos = hhmm(new Date()) + (r ? ' · ' + r : ' · nenhuma F&F'); ls.set('ff_precos_info', estado.precos); }
+    catch (e) { estado.precos = 'falhou (' + e.message + ')'; }
+    estado.rodando = false; render();
+  }
+
   async function enviar(body) {
     var r = await fetch(RPC, { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error('banco ' + r.status);
@@ -87,7 +168,7 @@
     try { await enviar({ token: TOKEN, itens: [], posicao: '', erro: msg }); } catch (e) {}
   }
   async function varrer(motivo) {
-    if (estado.rodando) return;
+    if (estado.rodando || SOMENTE_PRECOS) return;
     estado.rodando = true; render();
     try {
       var l = await lerEstoque();
@@ -115,13 +196,23 @@
         varrer('agenda'); break;
       }
     }
+    // preços: uma vez por dia, entre 00:01 e 05:59 (madrugada, para não trocar o cliente selecionado com alguém usando o Sales)
+    var hojeP = dia(agora);
+    if (agora.getHours() < 6 && (agora.getHours() > 0 || agora.getMinutes() >= 1) && ls.get('ff_precos_dia') !== hojeP && !estado.rodando) {
+      ls.set('ff_precos_dia', hojeP);
+      varrerPrecos();
+    }
     if (Date.now() - ultimoKeep > MANTER_SESSAO_MIN * 60000 && !estado.rodando) {
       ultimoKeep = Date.now();
       lerEstoque().catch(function (e) { if (String(e.message) === 'sessao') { estado.erro = 'O login do Sales caiu. Entre de novo e clique no favorito Varredura F&F.'; render(); avisarProblema('O login do Sales Farma caiu e a varredura parou. Entre de novo no Sales e clique no favorito "Varredura F&F".'); } });
     }
     render();
   }
-  window.__ffVarredura = { mostrar: function () { estado.mini = false; render(); } };
+  window.__ffVarredura = { mostrar: function () { estado.mini = false; render(); }, precosAgora: varrerPrecos };
+  clientesPorUF().then(function (por) {
+    var s = null; Object.keys(por).forEach(function (u) { if (!s && por[u][0]) s = por[u][0].SETOR; });
+    if (s && s !== SETOR_ESTOQUE) { SOMENTE_PRECOS = true; render(); }
+  }).catch(function () {});
   render();
   ultimoKeep = Date.now();
   tique();
