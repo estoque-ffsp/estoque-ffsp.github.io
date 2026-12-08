@@ -60,7 +60,7 @@ function telaLogin(msg) {
     <label>Senha <input id="lSenha" type="password" autocomplete="current-password" required></label>
     <div class="notice bad" id="lErr" ${msg ? "" : "hidden"}>${esc(msg || "")}</div>
     <button class="btn primary" type="submit" id="lBtn">Entrar</button>
-    <p style="font-size:13px;color:var(--muted);margin:0;text-align:center">No primeiro acesso, a senha é o próprio número do setor. Você cria a sua logo depois.</p>
+    <p style="font-size:13px;color:var(--muted);margin:0;text-align:center">A senha é o número do seu setor.</p>
   </form>`;
   $("#fLogin").onsubmit = async (e) => {
     e.preventDefault();
@@ -98,7 +98,6 @@ function telaSenha() {
     const a = $("#s1").value, b = $("#s2").value, err = $("#sErr");
     if (a.length < 6) { err.hidden = false; err.textContent = "A senha precisa ter pelo menos 6 caracteres."; return; }
     if (a !== b) { err.hidden = false; err.textContent = "As duas senhas não são iguais."; return; }
-    if (a === S.rep.setor) { err.hidden = false; err.textContent = "Escolha uma senha diferente do número do setor."; return; }
     $("#sBtn").disabled = true;
     const { error } = await S.sb.auth.updateUser({ password: a });
     if (error) { $("#sBtn").disabled = false; err.hidden = false; err.textContent = "Não foi possível salvar a senha. Tente outra."; return; }
