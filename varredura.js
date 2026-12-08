@@ -135,8 +135,16 @@
     });
     return itens;
   }
+  // Cadastro CNPJ -> estado dos clientes do setor (o HTML usa para escolher a F&F de cada cliente)
+  function enviarClientes(por) {
+    var itens = [];
+    Object.keys(por).forEach(function (u) { por[u].forEach(function (c) { itens.push({ c: c.CNPJ, u: u, r: c.RAZAOSOCIAL, s: c.SETOR }); }); });
+    if (!itens.length) return;
+    fetch(RPC.replace('ingest_estoque', 'ingest_clientes'), { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: TOKEN, itens: itens }) }).catch(function () {});
+  }
   async function lerPrecos() {
     var por = await clientesPorUF(), res = [];
+    enviarClientes(por);
     for (var i = 0; i < UFS.length; i++) {
       var uf = UFS[i], lista = por[uf] || [], feito = false;
       for (var j = 0; j < Math.min(3, lista.length) && !feito; j++) {      // tenta até 3 clientes do estado
@@ -246,6 +254,7 @@
         REGIONAL = true; ESTOQUE_UFS = ufs;
       }
       DETECTADO = true; render();
+      enviarClientes(por);
       var k = 'ff_primeira_' + ESTOQUE_UFS.join('');
       if (REGIONAL && !ls.get(k)) { ls.set(k, '1'); varrer('primeira'); }
     }).catch(function () {}).then(function () { detectando = false; });
