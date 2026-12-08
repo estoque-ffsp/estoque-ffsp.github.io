@@ -21,7 +21,9 @@
   var hhmm = function (d) { return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
   var estado = { ultima: ls.get('ff_ultima') || '', precos: ls.get('ff_precos_info') || '', erro: '', rodando: false, alertado: false, mini: AUTO };
   var SETOR_ESTOQUE = '612010';   // só este login grava o estoque; outros logins (BA/SE) leem apenas preços
-  var SOMENTE_PRECOS = false;
+  var REGIONAL = false;           // login de BA/SE: lê o estoque das F&F de lá
+  var ESTOQUE_UFS = ['SP'];       // F&F cujo estoque este login grava
+  var DETECTADO = false;          // só varre depois de saber qual login é
 
   // ---- selo na página ----
   var box = document.createElement('div');
@@ -51,7 +53,7 @@
     var cor = estado.erro ? '#FF8A7E' : '#5BD69A';
     box.innerHTML = '<div style="display:flex;align-items:center;gap:8px;font-weight:700"><span style="width:9px;height:9px;border-radius:50%;background:' + cor + '"></span>Varredura F&amp;F ' + (estado.erro ? 'com problema' : 'ativa') + '</div>' +
       (estado.erro ? '<div style="color:#FFCFC9;margin-top:4px">' + estado.erro + '</div>' : '') +
-      '<div style="opacity:.8;margin-top:4px">' + (SOMENTE_PRECOS ? 'Este login lê só os preços.' : 'Última: ' + (estado.ultima || '—')) + '<br>Preços (00:01): ' + (estado.precos || '—') + '<br>Próxima: ' + (p ? p.toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '—') + '</div>' +
+      '<div style="opacity:.8;margin-top:4px">' + (REGIONAL ? 'F&F ' + ESTOQUE_UFS.join(' e ') + ' · ' : '') + 'Última: ' + (estado.ultima || '—') + '<br>Preços (00:01): ' + (estado.precos || '—') + '<br>Próxima: ' + (p ? p.toLocaleString('pt-BR', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : '—') + '</div>' +
       '<div style="margin-top:6px;display:flex;gap:6px"><button id="ffv-agora" style="all:unset;cursor:pointer;background:#2446C4;padding:4px 10px;border-radius:6px;font-weight:600">' + (estado.rodando ? 'Lendo…' : 'Varrer agora') + '</button><button id="ffv-min" style="all:unset;cursor:pointer;opacity:.7;padding:4px 6px">minimizar</button></div>' +
       '<div style="opacity:.6;font-size:11px;margin-top:6px">' + (AUTO ? 'Liga sozinha em qualquer aba do Sales. Deixe uma aberta.' : 'Deixe esta aba aberta e não navegue nela.') + '</div>';
     document.getElementById('ffv-agora').onclick = function () { varrer('manual'); };
@@ -59,8 +61,8 @@
   }
 
   // ---- leitura do estoque ----
-  async function lerEstoque() {
-    var r = await fetch('/Ecommerce/SaldoEstoque/GetListaSaldoEstoque', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdistribuidor: [DIST] }), credentials: 'include' });
+  async function lerEstoque(dist) {
+    var r = await fetch('/Ecommerce/SaldoEstoque/GetListaSaldoEstoque', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pdistribuidor: [dist || DIST] }), credentials: 'include' });
     var t = await r.text();
     var d = document.createElement('div'); d.innerHTML = t;
     var itens = [], colNome = -1;
@@ -167,17 +169,28 @@
     estado.alertado = true;
     try { await enviar({ token: TOKEN, itens: [], posicao: '', erro: msg }); } catch (e) {}
   }
+  async function enviarUF(uf, l) {
+    var r = await fetch(RPC.replace('ingest_estoque', 'ingest_estoque_uf'), { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ token: TOKEN, uf: uf, itens: l.itens, posicao: l.pos }) });
+    if (!r.ok) throw new Error('banco ' + r.status);
+    return r.json();
+  }
   async function varrer(motivo) {
-    if (estado.rodando || SOMENTE_PRECOS) return;
+    if (estado.rodando || !DETECTADO) return;
     estado.rodando = true; render();
+    var partes = [], pos = '';
     try {
-      var l = await lerEstoque();
-      var res = await enviar({ token: TOKEN, itens: l.itens, posicao: l.pos, erro: null });
-      estado.ultima = hhmm(new Date()) + ' (posição ' + (l.pos ? l.pos.slice(11, 16) : '—') + ')' + (res && (res.entrou || res.zerou) ? ' · ' + (res.entrou || 0) + ' entrou, ' + (res.zerou || 0) + ' zerou' : ' · sem mudanças') + (res && res.novos ? ' · ' + res.novos + ' produto(s) novo(s)' : '');
+      for (var i = 0; i < ESTOQUE_UFS.length; i++) {
+        var uf = ESTOQUE_UFS[i];
+        var l = await lerEstoque(DIST_UF[uf]);
+        var res = uf === 'SP' ? await enviar({ token: TOKEN, itens: l.itens, posicao: l.pos, erro: null }) : await enviarUF(uf, l);
+        if (!pos && l.pos) pos = l.pos;
+        partes.push((ESTOQUE_UFS.length > 1 || uf !== 'SP' ? uf + ': ' : '') + (res && (res.entrou || res.zerou) ? (res.entrou || 0) + ' entrou, ' + (res.zerou || 0) + ' zerou' : 'sem mudanças') + (res && res.novos ? ', ' + res.novos + ' produto(s) novo(s)' : ''));
+      }
+      estado.ultima = hhmm(new Date()) + ' (posição ' + (pos ? pos.slice(11, 16) : '—') + ') · ' + partes.join(' · ');
       ls.set('ff_ultima', estado.ultima);
       estado.erro = ''; estado.alertado = false;
     } catch (e) {
-      if (String(e.message) === 'sessao') { estado.erro = 'O login do Sales caiu. Entre de novo e clique no favorito Varredura F&F.'; avisarProblema('O login do Sales Farma caiu e a varredura parou. Entre de novo no Sales e clique no favorito "Varredura F&F".'); }
+      if (String(e.message) === 'sessao') { estado.erro = 'O login do Sales caiu. Entre de novo e clique no favorito Varredura F&F.'; avisarProblema('O login do Sales Farma caiu e a varredura' + (REGIONAL ? ' de BA/SE' : '') + ' parou. Entre de novo no Sales.'); }
       else estado.erro = 'Falha ao gravar (' + e.message + '). Tento de novo no próximo horário.';
     }
     estado.rodando = false; render();
@@ -191,7 +204,7 @@
       var t = new Date(agora); t.setHours(SLOTS[j][0], SLOTS[j][1], 0, 0);
       var fim = new Date(t); fim.setMinutes(fim.getMinutes() + 25);
       var chave = dia(agora) + '@' + SLOTS[j][0] + ':' + SLOTS[j][1];
-      if (agora >= t && agora < fim && ls.get('ff_slot') !== chave) {
+      if (DETECTADO && agora >= t && agora < fim && ls.get('ff_slot') !== chave) {
         ls.set('ff_slot', chave);
         varrer('agenda'); break;
       }
@@ -211,8 +224,13 @@
   window.__ffVarredura = { mostrar: function () { estado.mini = false; render(); }, precosAgora: varrerPrecos };
   clientesPorUF().then(function (por) {
     var s = null; Object.keys(por).forEach(function (u) { if (!s && por[u][0]) s = por[u][0].SETOR; });
-    if (s && s !== SETOR_ESTOQUE) { SOMENTE_PRECOS = true; render(); }
-  }).catch(function () {});
+    if (s && s !== SETOR_ESTOQUE) {
+      var ufs = Object.keys(por).filter(function (u) { return u !== 'SP'; }).sort();
+      if (ufs.length) { REGIONAL = true; ESTOQUE_UFS = ufs; } else ESTOQUE_UFS = [];
+    }
+    DETECTADO = true; render();
+    if (ESTOQUE_UFS.length && !ls.get('ff_ultima_' + ESTOQUE_UFS.join(''))) { ls.set('ff_ultima_' + ESTOQUE_UFS.join(''), '1'); varrer('primeira'); }
+  }).catch(function () { DETECTADO = true; });
   render();
   ultimoKeep = Date.now();
   tique();

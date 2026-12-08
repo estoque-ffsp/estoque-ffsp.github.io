@@ -205,3 +205,8 @@ dialog.sheet form{display:flex;flex-direction:column;gap:14px;padding:18px 16px 
 .sub.info-falta{color:var(--bad);font-weight:600;margin-top:3px}
 .sub.info-acaba{color:var(--warn);font-weight:600;margin-top:3px}
 .baixo-dir{display:flex;align-items:center;gap:10px;flex:none}
+/* Troca de F&F (setores que acompanham mais de uma, ex.: BA e SE) */
+.ufbar{display:flex;gap:4px;margin:10px 16px 0;padding:3px;background:var(--fill);border-radius:10px}
+.ufbar[hidden]{display:none}
+.ufbar button{flex:1;border:0;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;height:34px;border-radius:8px;cursor:pointer}
+.ufbar button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}

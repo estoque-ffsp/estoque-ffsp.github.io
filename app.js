@@ -31,7 +31,10 @@ const IC = {
 };
 const TITULOS = { estoque: "Estoque F&F", ruptura: "Em falta", baixo: "Estoque baixo", pedidos: "Pré-pedidos", historico: "Entradas e faltas", novo: "Novo pré-pedido" };
 
-const S = { sb: null, user: null, rep: null, produtos: [], pm: {}, leitura: null, eventos: [], voltaram: [], pedidos: [], avisos: [], view: "estoque", sel: new Set(), editId: null, fItens: [], forcar: false };
+// F&F de cada região: SP (Taboão), BA (Simões Filho), SE (N. Sra. do Socorro)
+const FF = { SP: { nome: "F&F Taboão", longo: "F&F – Taboão da Serra", cnpj: CONFIG.CNPJ_FF }, BA: { nome: "F&F Bahia", longo: "F&F – Bahia (Simões Filho)", cnpj: "10854165000265" }, SE: { nome: "F&F Sergipe", longo: "F&F – Sergipe (N. Sra. do Socorro)", cnpj: "10854165000699" } };
+const ffNome = () => FF[S.uf]?.nome || "F&F";
+const S = { uf: "SP", ufs: ["SP"], sb: null, user: null, rep: null, produtos: [], pm: {}, leitura: null, eventos: [], voltaram: [], pedidos: [], avisos: [], view: "estoque", sel: new Set(), editId: null, fItens: [], forcar: false };
 
 /* ===================== início ===================== */
 (async function init() {
@@ -52,7 +55,7 @@ const S = { sb: null, user: null, rep: null, produtos: [], pm: {}, leitura: null
 function telaLogin(msg) {
   $("#app").innerHTML = `
   <form class="login" id="fLogin" novalidate>
-    <div><div class="logo">${IC.caixa}</div><h1>Estoque FFSP</h1><p>Estoque da F&amp;F Taboão e seus pré-pedidos.</p></div>
+    <div><div class="logo">${IC.caixa}</div><h1>Estoque FFSP</h1><p>Estoque da F&amp;F e seus pré-pedidos.</p></div>
     <label>Setor <input id="lSetor" inputmode="numeric" autocomplete="username" placeholder="Número do seu setor" required></label>
     <label>Senha <input id="lSenha" type="password" autocomplete="current-password" required></label>
     <div class="notice bad" id="lErr" ${msg ? "" : "hidden"}>${esc(msg || "")}</div>
@@ -76,6 +79,8 @@ async function entrou(user) {
   const { data: rep } = await S.sb.from("reps").select("*").eq("user_id", user.id).maybeSingle();
   if (!rep) { await S.sb.auth.signOut(); telaLogin("Este setor não está cadastrado no app."); return; }
   S.rep = rep;
+  S.ufs = rep.ufs && rep.ufs.length ? rep.ufs : ["SP"];
+  const salvo = ler("ff_uf", null); S.uf = S.ufs.includes(salvo) ? salvo : S.ufs[0];
   if (rep.trocar_senha) telaSenha(); else telaPrincipal();
 }
 
@@ -112,8 +117,9 @@ function telaPrincipal() {
     <div class="ttl"><h1 id="ttl">Estoque F&amp;F</h1><div class="scan" id="scan"><span class="dot old"></span><span>Carregando…</span></div></div>
     <button class="iconbtn" id="btnMenu" type="button" aria-label="Conta"><span class="avatar">${esc(S.rep.nome ? S.rep.nome.trim().split(/\s+/)[0] : String(S.rep.setor))}</span></button>
   </header>
-  <div class="menu" id="menu" hidden><div class="who">Setor <b>${esc(S.rep.setor)}</b>${S.rep.nome ? " · " + esc(S.rep.nome) : ""}<br>F&amp;F – Taboão da Serra</div><button type="button" id="btnAtualizar">Atualizar agora</button><button type="button" class="danger" id="btnSair">Sair</button></div>
+  <div class="menu" id="menu" hidden><div class="who">Setor <b>${esc(S.rep.setor)}</b>${S.rep.nome ? " · " + esc(S.rep.nome) : ""}<br><span id="menuFF">${esc(FF[S.uf].longo)}</span></div><button type="button" id="btnAtualizar">Atualizar agora</button><button type="button" class="danger" id="btnSair">Sair</button></div>
 
+  <div class="ufbar" id="ufbar" ${S.ufs.length > 1 ? "" : "hidden"}>${S.ufs.map((u) => `<button type="button" data-uf="${u}" aria-pressed="${u === S.uf}">${esc(FF[u].nome)}</button>`).join("")}</div>
   <main>
   <section id="view-estoque">
     <div id="faixaPush"></div>
@@ -219,6 +225,14 @@ function telaPrincipal() {
     window.scrollTo({ top, behavior: "smooth" });
   });
   $("#btnExport").onclick = exportar;
+  $("#ufbar").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-uf]"); if (!b || b.dataset.uf === S.uf) return;
+    S.uf = b.dataset.uf; gravar("ff_uf", S.uf); S.sel.clear();
+    document.querySelectorAll("#ufbar [data-uf]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.uf === S.uf)));
+    $("#menuFF").textContent = FF[S.uf].longo;
+    S.produtos = []; S.pm = {}; S.leitura = null; S.eventos = []; S.voltaram = []; renderEstoque(); renderPedidos();
+    carregar();
+  });
   $("#btnCopiarRup").onclick = () => { if (!rupturas().some((p) => !fora().has(p.ean))) { toast("Marque pelo menos um produto para a mensagem."); return; } copiarLista("rup"); };
   $("#listRup").addEventListener("change", (e) => { const c = e.target.closest("[data-rup]"); if (c) marcarRup([c.dataset.rup], c.checked); });
   $("#rupTodos").onclick = () => marcarRup(rupturas().map((p) => p.ean), true);
@@ -253,11 +267,11 @@ function mostrar(v) {
 /* ===================== dados ===================== */
 async function carregar() {
   const [p, l, ev, ped, av] = await Promise.all([
-    S.sb.rpc("produtos_app"),
-    S.sb.from("leituras").select("*").order("id", { ascending: false }).limit(1).maybeSingle(),
-    S.sb.from("eventos").select("*").order("id", { ascending: false }).limit(80),
-    S.sb.from("prepedidos").select("*").order("criado_em", { ascending: false }),
-    S.sb.from("avisos").select("*").is("avisado_em", null).order("criado_em"),
+    S.sb.rpc("produtos_app", { p_uf: S.uf }),
+    S.sb.from("leituras").select("*").eq("uf", S.uf).order("id", { ascending: false }).limit(1).maybeSingle(),
+    S.sb.from("eventos").select("*").eq("uf", S.uf).order("id", { ascending: false }).limit(80),
+    S.sb.from("prepedidos").select("*").eq("uf", S.uf).order("criado_em", { ascending: false }),
+    S.sb.from("avisos").select("*").eq("uf", S.uf).is("avisado_em", null).order("criado_em"),
     S.inicio ? null : S.sb.rpc("inicio_monitoramento"),
   ]).then((r) => { if (r[5]?.data) S.inicio = r[5].data; return r; });
   if (p.error || ped.error) {
@@ -289,7 +303,8 @@ function acabaTxt(p) {
 }
 const rupturas = () => S.produtos.filter((p) => !p.estoque);
 // Produtos de ruptura que o representante tirou da mensagem (ex.: lançamentos). Fica salvo no aparelho.
-const fora = () => new Set(ler("rup_fora", []));
+const chaveFora = () => (S.uf === "SP" ? "rup_fora" : "rup_fora_" + S.uf);
+const fora = () => new Set(ler(chaveFora(), []));
 function renderRup() {
   const rup = rupturas(), f = fora(), box = $("#listRup"); if (!box) return;
   box.innerHTML = rup.length ? rup.map((p) => `<label class="row sel"><input type="checkbox" data-rup="${esc(p.ean)}" ${f.has(p.ean) ? "" : "checked"}><div class="main"><div class="name">${esc(p.nome)}</div><div class="sub">EAN ${esc(p.ean)}</div>${faltaTxt(p) ? `<div class="sub info-falta">${esc(faltaTxt(p))}</div>` : ""}${esperando(p.ean)}</div>${btnAviso(p.ean)}</label>`).join("")
@@ -298,7 +313,7 @@ function renderRup() {
   $("#rupSelInfo").textContent = rup.length ? `${n} de ${rup.length} na mensagem` : "";
   $("#btnCopiarRup").textContent = n ? `Copiar ${n} para o WhatsApp` : "Copiar para o WhatsApp";
 }
-function marcarRup(eans, incluir) { const f = fora(); eans.forEach((e) => (incluir ? f.delete(e) : f.add(e))); gravar("rup_fora", [...f]); renderRup(); }
+function marcarRup(eans, incluir) { const f = fora(); eans.forEach((e) => (incluir ? f.delete(e) : f.add(e))); gravar(chaveFora(), [...f]); renderRup(); }
 const baixos = () => S.produtos.filter((p) => p.estoque > 0 && p.estoque < 100).sort((a, b) => a.estoque - b.estoque);
 const linhaProd = (p) => `<div class="row"><div class="main"><div class="name">${esc(p.nome)}</div><div class="sub"><span>${esc(p.ean)}</span>${p.pf ? `<span>PF ${brl(p.pf)}</span>` : ""}${p.desc_max ? `<span>até ${p.desc_max}%</span>` : ""}${cxTxt(p)}</div>${p.estoque ? "" : esperando(p.ean)}${p.estoque ? "" : `<button type="button" class="btn small avbtn" data-aviso="${esc(p.ean)}">${IC.sino}Avisar cliente</button>`}</div>${qEst(p)}</div>`;
 const cxTxt = (p) => (p?.cx_embarque ? `<span>Cx emb. ${p.cx_embarque} un.</span>` : "");
@@ -313,7 +328,7 @@ function renderEstoque() {
     const h = (Date.now() - new Date(S.leitura.lido_em)) / 36e5;
     const hoje = new Date(S.leitura.lido_em).toDateString() === new Date().toDateString();
     const quando = hoje ? "hoje às " + dt(S.leitura.lido_em, { hour: "2-digit", minute: "2-digit" }) : dt(S.leitura.lido_em, { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-    $("#scan").innerHTML = `<span class="dot${h > 8 ? " old" : ""}"></span><span>Atualizado ${quando}</span>`;
+    $("#scan").innerHTML = `<span class="dot${h > 8 ? " old" : ""}"></span><span>${S.ufs.length > 1 ? esc(ffNome()) + " · " : ""}Atualizado ${quando}</span>`;
     $("#voltaQuando").textContent = "· " + quando;
   } else $("#scan").innerHTML = `<span class="dot old"></span><span>Aguardando a primeira leitura</span>`;
   $("#listVolta").innerHTML = S.voltaram.map((e) => `<div class="row"><div class="main"><div class="name">${esc(e.nome)}</div><div class="sub">EAN ${esc(e.ean)}</div></div><div class="q ok">+${(e.qtd || 0).toLocaleString("pt-BR")}<small>unidades</small></div></div>`).join("");
@@ -376,7 +391,7 @@ async function salvarAviso(e) {
   if (!cliente) return err("Informe o nome do cliente.");
   if (tel.length < 10 || tel.length > 11) return err("Informe o WhatsApp com DDD, ex.: (11) 91234-5678.");
   $("#avSalvar").disabled = true;
-  const { data, error } = await S.sb.from("avisos").insert({ user_id: S.user.id, ean: S.avEan, produto: S.pm[S.avEan]?.nome || S.avEan, cliente, telefone: tel, estoque_base: S.pm[S.avEan]?.estoque || 0 }).select().single();
+  const { data, error } = await S.sb.from("avisos").insert({ user_id: S.user.id, uf: S.uf, ean: S.avEan, produto: S.pm[S.avEan]?.nome || S.avEan, cliente, telefone: tel, estoque_base: S.pm[S.avEan]?.estoque || 0 }).select().single();
   $("#avSalvar").disabled = false;
   if (error) return err("Não foi possível salvar. Verifique a internet e tente de novo.");
   S.avisos.push(data);
@@ -412,10 +427,10 @@ function textoLista(tipo) {
   const pos = S.leitura?.posicao ? S.leitura.posicao.slice(0, 16) : (S.leitura ? dt(S.leitura.lido_em) : "");
   if (tipo === "rup") {
     const f = fora(); const l = rupturas().filter((p) => !f.has(p.ean));
-    return `*Produtos Genom em falta na F&F*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome}\n   EAN ${p.ean}`).join("\n\n")}`;
+    return `*Produtos Genom em falta na ${ffNome()}*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome}\n   EAN ${p.ean}`).join("\n\n")}`;
   }
   const l = baixos();
-  return `*Produtos Genom com estoque baixo na F&F*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome} — ${p.estoque} un.\n   EAN ${p.ean}`).join("\n")}`;
+  return `*Produtos Genom com estoque baixo na ${ffNome()}*${pos ? ` (posição ${pos})` : ""}\n\n${l.map((p) => `• ${p.nome} — ${p.estoque} un.\n   EAN ${p.ean}`).join("\n")}`;
 }
 async function copiarLista(tipo) {
   const txt = textoLista(tipo);
@@ -519,7 +534,7 @@ async function exportar() {
   const rows = [COLS];
   peds.forEach((po) => po.itens.forEach((it) => {
     const r = new Array(24).fill("");
-    r[0] = dig(S.rep.setor); r[1] = dig(po.cnpj).padStart(14, "0"); r[2] = CONFIG.CNPJ_FF; r[3] = dig(po.cond); r[4] = prazoTxt(po.prazo);
+    r[0] = dig(S.rep.setor); r[1] = dig(po.cnpj).padStart(14, "0"); r[2] = FF[po.uf || S.uf]?.cnpj || CONFIG.CNPJ_FF; r[3] = dig(po.cond); r[4] = prazoTxt(po.prazo);
     r[17] = it.ean; r[18] = S.pm[it.ean]?.nome || it.nome || ""; r[19] = String(+it.qtde); r[20] = String(+it.desc); r[22] = dig(po.os);
     rows.push(r);
   }));
@@ -619,7 +634,7 @@ async function salvar(e) {
     return;
   }
   S.forcar = false;
-  const body = { cnpj: cnpj.padStart(14, "0"), cliente: $("#fNome").value.trim() || null, cond, prazo: $("#fPrazo").value, os: dig($("#fOs").value) || null,
+  const body = { uf: S.uf, cnpj: cnpj.padStart(14, "0"), cliente: $("#fNome").value.trim() || null, cond, prazo: $("#fPrazo").value, os: dig($("#fOs").value) || null,
     itens: S.fItens.map((i) => ({ ean: i.ean, nome: i.nome, qtde: +i.qtde, desc: +i.desc })) };
   $("#btnSalvar").disabled = true;
   const { error } = S.editId ? await S.sb.from("prepedidos").update(body).eq("id", S.editId) : await S.sb.from("prepedidos").insert(body);
