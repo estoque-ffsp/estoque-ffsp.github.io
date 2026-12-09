@@ -28,13 +28,14 @@ const IC = {
   sino: svg('<path d="M6 8a6 6 0 1112 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 003.4 0"/>'),
   ok: svg('<path d="M20 6L9 17l-5-5"/>'),
   seta: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
+  arq: svg('<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/><path d="M9 14h6M9 17h4"/>'),
 };
-const TITULOS = { estoque: "Estoque F&F", ruptura: "Em falta", baixo: "Estoque baixo", pedidos: "Pré-pedidos", historico: "Entradas e faltas", novo: "Novo pré-pedido" };
+const TITULOS = { estoque: "Estoque F&F", ruptura: "Em falta", baixo: "Estoque baixo", pedidos: "Pré-pedidos", historico: "Entradas e faltas", novo: "Novo pré-pedido", arquivos: "Arquivos não lidos" };
 
 // F&F de cada região: SP (Taboão), BA (Simões Filho), SE (N. Sra. do Socorro)
 const FF = { SP: { nome: "F&F Taboão", longo: "F&F – Taboão da Serra", cnpj: CONFIG.CNPJ_FF }, BA: { nome: "F&F Bahia", longo: "F&F – Bahia (Simões Filho)", cnpj: "10854165000265" }, SE: { nome: "F&F Sergipe", longo: "F&F – Sergipe (N. Sra. do Socorro)", cnpj: "10854165000699" } };
 const ffNome = () => FF[S.uf]?.nome || "F&F";
-const S = { uf: "SP", ufs: ["SP"], sb: null, user: null, rep: null, produtos: [], pm: {}, leitura: null, eventos: [], voltaram: [], pedidos: [], avisos: [], view: "estoque", sel: new Set(), editId: null, fItens: [], forcar: false };
+const S = { uf: "SP", ufs: ["SP"], sb: null, user: null, rep: null, produtos: [], pm: {}, leitura: null, eventos: [], voltaram: [], pedidos: [], avisos: [], view: "estoque", arquivos: [], arqAberto: null, sel: new Set(), editId: null, fItens: [], forcar: false };
 
 /* ===================== início ===================== */
 (async function init() {
@@ -160,6 +161,11 @@ function telaPrincipal() {
     <div class="dock" data-dock="pedidos" id="dockExport" hidden><div><button class="btn primary" id="btnExport" type="button" disabled>Gerar planilha</button></div></div>
   </section>
 
+  <section id="view-arquivos" hidden>
+    <div class="selbar"><span>Pedidos que o HTML de importação não conseguiu ler</span></div>
+    <div class="list" id="listArq"></div>
+  </section>
+
   <section id="view-novo" hidden>
     <form id="form" novalidate style="display:flex;flex-direction:column;gap:14px">
       <div class="cap">Cliente</div>
@@ -200,12 +206,23 @@ function telaPrincipal() {
     </form>
   </dialog>
 
-  <nav class="tabbar" role="tablist">
+  <dialog class="sheet" id="dlgArq">
+    <form method="dialog" id="fArq" novalidate>
+      <div class="sheet-head"><div><small id="arqNum"></small><b id="arqNome"></b></div><button class="btn text" type="button" id="arqFechar">Fechar</button></div>
+      <div id="arqInfo"></div>
+      <div class="cap">Histórico</div>
+      <div class="arqlog" id="arqLog"></div>
+      <div id="arqAcoes"></div>
+    </form>
+  </dialog>
+
+  <nav class="tabbar${admin() ? " seis" : ""}" role="tablist">
     <button type="button" role="tab" data-view="estoque" aria-selected="true">${IC.caixa}<span>Estoque</span><span class="badge" id="nSku" hidden></span></button>
     <button type="button" role="tab" data-view="ruptura" aria-selected="false">${IC.falta}<span>Em falta</span><span class="badge" id="nRup" hidden></span></button>
     <button type="button" role="tab" data-view="baixo" aria-selected="false">${IC.baixo}<span>Baixo</span><span class="badge warn" id="nBaixo" hidden></span></button>
     <button type="button" role="tab" data-view="pedidos" aria-selected="false" id="btnMeus">${IC.pedido}<span>Pré-pedidos</span><span class="badge ok" id="cntPed" hidden></span></button>
     <button type="button" role="tab" data-view="historico" aria-selected="false">${IC.hist}<span>Histórico</span></button>
+    ${admin() ? `<button type="button" role="tab" data-view="arquivos" aria-selected="false">${IC.arq}<span>Arquivos</span><span class="badge" id="nArq" hidden></span></button>` : ""}
   </nav>`;
 
   document.querySelectorAll(".tabbar [data-view]").forEach((b) => (b.onclick = () => mostrar(b.dataset.view)));
@@ -246,7 +263,8 @@ function telaPrincipal() {
   ligarForm();
   limparForm();
   renderPush();
-  mostrar("estoque");
+  if (admin()) ligarArquivos();
+  mostrar(admin() && location.hash === "#arquivos" ? "arquivos" : "estoque");
   carregar();
   clearInterval(S.timer); S.timer = setInterval(() => document.visibilityState === "visible" && carregar(), 120000);
 }
@@ -254,7 +272,7 @@ function mostrar(v) {
   S.view = v;
   const aba = v === "novo" ? "pedidos" : v;
   document.querySelectorAll(".tabbar [data-view]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.view === aba)));
-  ["estoque", "ruptura", "baixo", "pedidos", "historico", "novo"].forEach((x) => ($("#view-" + x).hidden = x !== v));
+  ["estoque", "ruptura", "baixo", "pedidos", "historico", "novo", "arquivos"].forEach((x) => { const el = $("#view-" + x); if (el) el.hidden = x !== v; });
   document.body.classList.toggle("full", v === "novo");
   $("#btnVoltar").hidden = v !== "novo";
   $("#btnNovoTop").hidden = v !== "pedidos";
@@ -282,6 +300,7 @@ async function carregar() {
   S.leitura = l.data || null; S.eventos = ev.data || []; S.pedidos = ped.data || []; S.avisos = av.error ? S.avisos : av.data || [];
   S.voltaram = S.leitura ? S.eventos.filter((e) => e.leitura_id === S.leitura.id && e.tipo === "ENTROU") : [];
   renderEstoque(); renderPedidos(); renderFormItens();
+  if (admin()) carregarArquivos();
 }
 
 /* ===================== estoque ===================== */
@@ -641,4 +660,95 @@ async function salvar(e) {
   if (error) { err.hidden = false; err.textContent = "Não foi possível salvar agora. Verifique a internet e tente de novo."; return; }
   toast(S.editId ? "Pré-pedido atualizado." : "Pré-pedido salvo. Você será avisado quando tiver estoque.");
   limparForm(); await carregar(); mostrar("pedidos");
+}
+
+/* ===================== arquivos não lidos (só administrador) ===================== */
+function admin() { return S.rep?.setor === "612010"; }
+const ARQ_ST = {
+  novo: ["Novo", "bad"], ajuste_solicitado: ["Ajuste pedido", "warn"], em_ajuste: ["Em ajuste", "warn"],
+  aguardando_validacao: ["Validar", "info"], aprovado: ["Validado · publicando", "ok"], validado: ["Concluído", "ok"],
+  descartado: ["Descartado", "muted"], em_teste: ["Em ajuste", "warn"],
+};
+const AUTOR = { sistema: "Sistema", administrador: "Você", claude: "Claude" };
+const pendArq = () => S.arquivos.filter((a) => a.status === "novo" || a.status === "aguardando_validacao").length;
+async function carregarArquivos() {
+  const { data, error } = await S.sb.rpc("arquivos_admin");
+  if (error) return;
+  S.arquivos = data || [];
+  renderArquivos();
+  if (S.arqAberto && $("#dlgArq").open) abrirArq(S.arqAberto, true);
+}
+function renderArquivos() {
+  const box = $("#listArq"); if (!box) return;
+  badge($("#nArq"), pendArq());
+  box.innerHTML = S.arquivos.length ? S.arquivos.map((a) => { const st = ARQ_ST[a.status] || [a.status, "muted"]; return `
+    <button type="button" class="row arqrow" data-arq="${a.id}"><div class="main"><div class="name">nº ${a.id} · ${esc(a.cliente || a.nome)}</div>
+      <div class="sub"><span>${dt(a.criado_em)}</span>${a.setor ? `<span>Setor ${esc(a.setor)}</span>` : ""}${a.cliente ? `<span>${esc(a.nome)}</span>` : ""}</div></div>
+      <span class="pill ${st[1]}">${esc(st[0])}</span></button>`; }).join("")
+    : `<div class="empty">Nenhum arquivo recebido nos últimos 30 dias.</div>`;
+}
+function ligarArquivos() {
+  $("#listArq").addEventListener("click", (e) => { const b = e.target.closest("[data-arq]"); if (b) abrirArq(+b.dataset.arq); });
+  $("#arqFechar").onclick = () => { $("#dlgArq").close(); S.arqAberto = null; };
+  $("#dlgArq").addEventListener("close", () => (S.arqAberto = null));
+  $("#arqAcoes").addEventListener("click", acaoArq);
+  $("#arqLog").addEventListener("click", (e) => { const a = e.target.closest("[data-img]"); if (a) { e.preventDefault(); abrirArquivo(a.dataset.img); } });
+  $("#arqInfo").addEventListener("click", (e) => { const a = e.target.closest("[data-baixar]"); if (a) { e.preventDefault(); abrirArquivo(a.dataset.baixar); } });
+}
+const urlCache = {};
+async function urlAssinada(caminho) {
+  if (urlCache[caminho] && urlCache[caminho].ate > Date.now()) return urlCache[caminho].url;
+  const { data, error } = await S.sb.storage.from("arquivos-nao-lidos").createSignedUrl(caminho, 3600);
+  if (error) return null;
+  urlCache[caminho] = { url: data.signedUrl, ate: Date.now() + 50 * 60000 };
+  return data.signedUrl;
+}
+async function abrirArquivo(caminho) {
+  const w = window.open("", "_blank");
+  const u = await urlAssinada(caminho);
+  if (!u) { if (w) w.close(); toast("Não foi possível abrir o arquivo."); return; }
+  if (w) w.location = u; else location.href = u;
+}
+async function abrirArq(id, recarga) {
+  const a = S.arquivos.find((x) => x.id === id); if (!a) return;
+  S.arqAberto = id;
+  const st = ARQ_ST[a.status] || [a.status, "muted"];
+  $("#arqNum").textContent = `Arquivo nº ${a.id}`;
+  $("#arqNome").textContent = a.cliente || a.nome;
+  $("#arqInfo").innerHTML = `<div class="card arqinfo">
+    <div><span>Situação</span><span class="pill ${st[1]}">${esc(st[0])}</span></div>
+    <div><span>Recebido</span><b>${dt(a.criado_em)}</b></div>
+    ${a.setor ? `<div><span>Setor</span><b>${esc(a.setor)}</b></div>` : ""}
+    ${a.cliente ? `<div><span>Cliente</span><b>${esc(a.cliente)}</b></div>` : ""}
+    <div><span>Arquivo</span><b>${esc(a.nome)}</b></div>
+    ${a.erro ? `<div><span>Erro</span><b>${esc(a.erro)}</b></div>` : ""}
+    <button type="button" class="btn small" data-baixar="${esc(a.caminho)}">Abrir arquivo original</button></div>`;
+  const log = a.log || [];
+  $("#arqLog").innerHTML = log.length ? log.map((l) => `<div class="ev ${esc(l.autor)}"><div class="ev-h"><b>${esc(AUTOR[l.autor] || l.autor)}</b><time>${dt(l.em)}</time></div><div class="ev-t">${esc(l.texto).replace(/\n/g, "<br>")}</div>${(l.imagens || []).length ? `<div class="prints">${l.imagens.map((c) => `<a href="#" data-img="${esc(c)}"><img data-src="${esc(c)}" alt="print"></a>`).join("")}</div>` : ""}</div>`).join("") : `<div class="empty">Sem registros.</div>`;
+  $("#arqLog").querySelectorAll("img[data-src]").forEach(async (im) => { const u = await urlAssinada(im.dataset.src); if (u) im.src = u; });
+  const t = (ph) => `<label><span>Observação <span class="hint">(${ph})</span></span><textarea id="arqTxt" rows="3"></textarea></label>`;
+  let ac = "";
+  if (a.status === "novo") ac = `${t("opcional: o que você já percebeu no arquivo")}<button class="btn primary" type="button" data-acao="ajustar">Ajustar arquivo</button><button class="btn text" type="button" data-acao="descartar" style="color:var(--bad)">Descartar</button>`;
+  else if (a.status === "ajuste_solicitado" || a.status === "em_ajuste" || a.status === "em_teste") ac = `<div class="notice warn"><span>Ajuste pedido em ${dt(a.solicitado_em || a.criado_em)}. Quando eu terminar, os prints do arquivo e do HTML aparecem aqui no histórico para você validar.</span></div><button class="btn" type="button" data-acao="copiar">Copiar pedido para o Claude</button>`;
+  else if (a.status === "aguardando_validacao") ac = `<div class="notice info"><span>Compare os prints do arquivo com os do HTML. Se estiver certo, valide. Se não, descreva o erro e peça correção.</span></div>${t("obrigatória para pedir correção")}<button class="btn primary" type="button" data-acao="validar">Validar ajuste</button><button class="btn" type="button" data-acao="corrigir">Pedir correção</button>`;
+  else if (a.status === "aprovado") ac = `<div class="notice ok"><span>Você validou. Falta publicar o ajuste no HTML oficial; depois disso, o setor ${esc(a.setor || "")} recebe o aviso para subir o arquivo de novo.</span></div>`;
+  $("#arqAcoes").innerHTML = ac;
+  if (!recarga) { $("#dlgArq").showModal(); $("#dlgArq").scrollTop = 0; }
+}
+async function acaoArq(e) {
+  const b = e.target.closest("[data-acao]"); if (!b) return;
+  const id = S.arqAberto, acao = b.dataset.acao, txt = $("#arqTxt")?.value.trim() || "";
+  if (acao === "copiar") {
+    const msg = `Ajusta o arquivo nº ${id} (app Estoque FFSP, Arquivos).`;
+    try { await navigator.clipboard.writeText(msg); toast("Copiado. Cole no chat do Claude."); } catch { toast(msg); }
+    return;
+  }
+  if (acao === "corrigir" && !txt) { toast("Descreva o que está errado para eu corrigir."); $("#arqTxt").focus(); return; }
+  if (acao === "descartar" && !confirm("Descartar este arquivo? Ele sai da fila de ajustes.")) return;
+  b.disabled = true;
+  const { error } = await S.sb.rpc("arquivo_acao", { p_id: id, p_acao: acao, p_texto: txt || null });
+  b.disabled = false;
+  if (error) { toast(error.message || "Não foi possível salvar."); return; }
+  toast({ ajustar: "Ajuste pedido. Fica registrado aqui no histórico.", corrigir: "Correção pedida.", validar: "Validado. Falta só publicar no HTML oficial.", descartar: "Arquivo descartado." }[acao]);
+  await carregarArquivos();
 }

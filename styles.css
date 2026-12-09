@@ -106,6 +106,7 @@ section.has-dock{padding-bottom:70px}
 /* ---------- barra de baixo ---------- */
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:10;height:var(--nav);padding-bottom:env(safe-area-inset-bottom,0px);display:grid;grid-template-columns:repeat(5,1fr);
   background:color-mix(in srgb,var(--surface) 90%,transparent);-webkit-backdrop-filter:saturate(180%) blur(16px);backdrop-filter:saturate(180%) blur(16px);border-top:1px solid var(--line)}
+.tabbar.seis{grid-template-columns:repeat(6,1fr)}
 .tabbar button{border:0;background:transparent;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:600;cursor:pointer;position:relative}
 .tabbar svg{width:25px;height:25px}
 .tabbar button[aria-selected="true"]{color:var(--accent)}
@@ -146,6 +147,7 @@ label .hint{font-weight:400}
 .notice.warn{background:var(--warn-soft);color:var(--ink)}
 .notice.bad{background:var(--bad-soft);color:var(--ink)}
 .notice.info{background:var(--accent-soft)}
+.notice.ok{background:var(--ok-soft);color:var(--ink)}
 
 /* ---------- pré-pedidos ---------- */
 .po{background:var(--surface);border-radius:var(--r);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
@@ -210,3 +212,22 @@ dialog.sheet form{display:flex;flex-direction:column;gap:14px;padding:18px 16px 
 .ufbar[hidden]{display:none}
 .ufbar button{flex:1;border:0;background:transparent;color:var(--muted);font:inherit;font-size:14px;font-weight:600;height:34px;border-radius:8px;cursor:pointer}
 .ufbar button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+
+/* arquivos não lidos */
+.arqrow{width:100%;text-align:left;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.pill.info{background:var(--accent-soft);color:var(--accent)}
+.card.arqinfo{gap:8px;font-size:14px}
+.arqinfo>div{display:flex;justify-content:space-between;gap:12px}
+.arqinfo>div>span:first-child{color:var(--muted)}
+.arqinfo b{text-align:right;font-weight:600;word-break:break-word}
+.arqinfo .btn{align-self:flex-start;margin-top:4px}
+.arqlog{display:flex;flex-direction:column;gap:10px}
+.arqlog .ev{border-left:3px solid var(--line);padding:2px 0 2px 12px}
+.arqlog .ev.claude{border-color:var(--accent)} .arqlog .ev.administrador{border-color:var(--ok)}
+.ev-h{display:flex;justify-content:space-between;gap:8px;font-size:13px} .ev-h time{color:var(--muted)}
+.ev-t{font-size:14px;margin-top:2px;line-height:1.4}
+.prints{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.prints img{width:100%;border-radius:10px;border:1px solid var(--line);background:#fff;min-height:60px;display:block}
+#dlgArq textarea{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:inherit;box-sizing:border-box}
+#arqAcoes{display:flex;flex-direction:column;gap:10px}
+dialog.sheet#dlgArq{max-height:92vh;overflow:auto}
