@@ -131,7 +131,11 @@
       var e = (c[0].match(/\b(\d{13})\b/) || [])[1];
       var dist = (c[1].match(/F\s*&\s*F\s*-\s*([A-Z]{2})/) || [])[1];
       var p = (c[1].match(/UF\s+([\d.]*\d,\d{2})/) || [])[1];
-      if (e && p && dist === uf) itens.push({ e: e, p: p.replace(/\./g, '').replace(',', '.') });
+      if (!e || !p || dist !== uf) return;
+      // nome do produto: o texto da 1ª célula sem o EAN (usado só para cadastrar produto Genom novo)
+      var n = c[0].replace(e, '').replace(/^[\s\-–|:]+|[\s\-–|:]+$/g, '').replace(/\s+/g, ' ');
+      if (!/[A-Za-zÀ-ú]{3}/.test(n)) n = '';
+      itens.push({ e: e, p: p.replace(/\./g, '').replace(',', '.'), n: n.slice(0, 120) });
     });
     return itens;
   }
