@@ -729,11 +729,16 @@ async function abrirArq(id, recarga) {
   const t = (ph) => `<label><span>Observação <span class="hint">(${ph})</span></span><textarea id="arqTxt" rows="3"></textarea></label>`;
   let ac = "";
   if (a.status === "novo") ac = `${t("opcional: o que você já percebeu no arquivo")}<button class="btn primary" type="button" data-acao="ajustar">Ajustar arquivo</button><button class="btn text" type="button" data-acao="descartar" style="color:var(--bad)">Descartar</button>`;
-  else if (a.status === "ajuste_solicitado" || a.status === "em_ajuste" || a.status === "em_teste") ac = `<div class="notice warn"><span>Ajuste pedido em ${dt(a.solicitado_em || a.criado_em)}. Quando eu terminar, os prints do arquivo e do HTML aparecem aqui no histórico para você validar.</span></div><button class="btn" type="button" data-acao="copiar">Copiar pedido para o Claude</button>`;
+  else if (a.status === "ajuste_solicitado" || a.status === "em_ajuste" || a.status === "em_teste") ac = `<div class="notice warn"><span>${a.status === "ajuste_solicitado" ? `Ajuste pedido em ${dt(a.solicitado_em || a.criado_em)}. O Claude verifica os pedidos de hora em hora, das 8h às 22h.` : "O Claude está ajustando a leitura."} Quando terminar, o que foi feito e os prints do arquivo e do HTML aparecem aqui no histórico, e você recebe um aviso para validar.</span></div>${a.status === "ajuste_solicitado" ? btnChamar(a.id, "ajustar") : ""}`;
   else if (a.status === "aguardando_validacao") ac = `<div class="notice info"><span>Compare os prints do arquivo com os do HTML. Se estiver certo, valide. Se não, descreva o erro e peça correção.</span></div>${t("obrigatória para pedir correção")}<button class="btn primary" type="button" data-acao="validar">Validar ajuste</button><button class="btn" type="button" data-acao="corrigir">Pedir correção</button>`;
-  else if (a.status === "aprovado") ac = `<div class="notice ok"><span>Você validou. Falta publicar o ajuste no HTML oficial; depois disso, o setor ${esc(a.setor || "")} recebe o aviso para subir o arquivo de novo.</span></div>`;
+  else if (a.status === "aprovado") ac = `<div class="notice ok"><span>Você validou. Na próxima verificação (até 1 hora), o Claude publica o ajuste no HTML oficial e avisa o setor ${esc(a.setor || "")} para subir o arquivo de novo.</span></div>${btnChamar(a.id, "publicar")}`;
   $("#arqAcoes").innerHTML = ac;
   if (!recarga) { $("#dlgArq").showModal(); $("#dlgArq").scrollTop = 0; }
+}
+// Abre o Claude com a mensagem pronta, para atender o pedido na hora (sem esperar a verificação de hora em hora)
+function btnChamar(id, o) {
+  const msg = `${o === "publicar" ? "Publique agora o ajuste validado" : "Faça agora o ajuste"} do arquivo nº ${id} do app Estoque FFSP (aba Arquivos). Siga o roteiro ferramentas/ajuste/LEIAME.md do repositório GitHub importacao-genom-ffsp/importacao-genom (Supabase: projeto hrqsohrhebynjsnmxjkb). O resultado vai para o app.`;
+  return `<a class="btn" href="https://claude.ai/new?q=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Chamar o Claude agora</a><p class="hint" style="margin:-4px 0 0;font-size:12.5px;color:var(--muted);text-align:center">Abre o Claude com a mensagem pronta. É só tocar em enviar.</p>`;
 }
 async function acaoArq(e) {
   const b = e.target.closest("[data-acao]"); if (!b) return;
@@ -749,6 +754,6 @@ async function acaoArq(e) {
   const { error } = await S.sb.rpc("arquivo_acao", { p_id: id, p_acao: acao, p_texto: txt || null });
   b.disabled = false;
   if (error) { toast(error.message || "Não foi possível salvar."); return; }
-  toast({ ajustar: "Ajuste pedido. Fica registrado aqui no histórico.", corrigir: "Correção pedida.", validar: "Validado. Falta só publicar no HTML oficial.", descartar: "Arquivo descartado." }[acao]);
+  toast({ ajustar: "Ajuste pedido. O Claude pega na próxima verificação (até 1 hora) ou na hora, se você chamá-lo.", corrigir: "Correção pedida.", validar: "Validado. O Claude publica no HTML oficial na próxima verificação (até 1 hora) ou na hora, se você chamá-lo.", descartar: "Arquivo descartado." }[acao]);
   await carregarArquivos();
 }
