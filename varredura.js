@@ -2,9 +2,9 @@
    Ativada pelo favorito "Varredura F&F". Lê o estoque nos horários abaixo e grava no Estoque FFSP,
    que atualiza o app, o HTML de importação e dispara os avisos para a equipe. Não usa o Claude. */
 (function () {
-  // De 30 em 30 minutos, 24 horas, todos os dias. A F&F atualiza em :04, :24 e :44.
+  // De 20 em 20 minutos, 24 horas, todos os dias, logo depois de a F&F atualizar (:04, :24 e :44).
   var SLOTS = [];
-  for (var hh = 0; hh < 24; hh++) { SLOTS.push([hh, 6]); SLOTS.push([hh, 36]); }
+  for (var hh = 0; hh < 24; hh++) { SLOTS.push([hh, 6]); SLOTS.push([hh, 26]); SLOTS.push([hh, 46]); }
   var MANTER_SESSAO_MIN = 8;                    // consulta leve a cada 8 min, dia e noite, para o Sales não derrubar o login por inatividade
   var RPC = 'https://hrqsohrhebynjsnmxjkb.supabase.co/rest/v1/rpc/ingest_estoque';
   var KEY = 'sb_publishable_e5wV4RzjmKp5la1xrc5dYw_RaEAKIG4';
@@ -207,7 +207,7 @@
     var agora = new Date();
     for (var j = 0; j < SLOTS.length; j++) {
       var t = new Date(agora); t.setHours(SLOTS[j][0], SLOTS[j][1], 0, 0);
-      var fim = new Date(t); fim.setMinutes(fim.getMinutes() + 25);
+      var fim = new Date(t); fim.setMinutes(fim.getMinutes() + 15);
       var chave = dia(agora) + '@' + SLOTS[j][0] + ':' + SLOTS[j][1];
       if ((DETECTADO || tentativas >= 3) && agora >= t && agora < fim && ls.get('ff_slot') !== chave) {
         ls.set('ff_slot', chave);
